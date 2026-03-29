@@ -194,13 +194,13 @@ function App() {
 // Android waitlist signup component
 function AndroidWaitlist() {
   const [email, setEmail] = useState('');
-  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'validation_error' | 'submit_error'>('idle');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setStatus('error');
+      setStatus('validation_error');
       return;
     }
     setStatus('submitting');
@@ -209,7 +209,7 @@ function AndroidWaitlist() {
       setStatus('success');
       setEmail('');
     } catch {
-      setStatus('error');
+      setStatus('submit_error');
     }
   };
 
@@ -234,7 +234,7 @@ function AndroidWaitlist() {
         <input
           type="email"
           value={email}
-          onChange={(e) => { setEmail(e.target.value); setStatus('idle'); }}
+          onChange={(e) => { setEmail(e.target.value); if (status === 'validation_error') setStatus('idle'); }}
           placeholder="Enter your email"
           className="flex-1 px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent"
         />
@@ -246,8 +246,11 @@ function AndroidWaitlist() {
           {status === 'submitting' ? '...' : 'Join Waitlist'}
         </button>
       </form>
-      {status === 'error' && (
+      {status === 'validation_error' && (
         <p className="mt-1 text-xs text-red-500">Please enter a valid email address.</p>
+      )}
+      {status === 'submit_error' && (
+        <p className="mt-1 text-xs text-red-500">Something went wrong. Please try again.</p>
       )}
     </div>
   );
