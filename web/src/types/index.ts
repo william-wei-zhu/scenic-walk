@@ -29,11 +29,3 @@ export interface OrganizerLocation {
   timestamp: number;
   accuracy?: number;
 }
-
-/**
- * Waitlist entry for app beta signups
- */
-export interface WaitlistEntry {
-  email: string;
-  subscribedAt: number;
-}

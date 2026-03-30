@@ -128,22 +128,6 @@ export const clearOrganizerLocation = async (eventId: string): Promise<void> => 
   await set(locationRef, null);
 };
 
-// ============================================
-// Waitlist Operations
-// ============================================
-
-/**
- * Add an email to the Android waitlist
- * Uses email as key (with dots replaced) for idempotent writes
- */
-export const addToAndroidWaitlist = async (email: string): Promise<void> => {
-  const emailKey = email.replace(/\./g, ',');
-  const waitlistRef = ref(db, `waitlist/android/${emailKey}`);
-  await set(waitlistRef, {
-    email,
-    subscribedAt: Date.now(),
-  });
-};
 
 export { db };
 export default app;
