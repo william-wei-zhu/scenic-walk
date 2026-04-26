@@ -94,6 +94,7 @@ export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponent
   const routeRef = useRef<Coordinates[]>(route);
   const [isMapReady, setIsMapReady] = useState(false);
   const hasAutoFitRef = useRef(false);
+  const hasInitialFitRef = useRef(false);
 
   // Expose centerOnLocation method via ref
   useImperativeHandle(ref, () => ({
@@ -252,6 +253,14 @@ export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponent
       } else if (route.length === 1) {
         mapInstanceRef.current.setCenter(route[0]);
       }
+    }
+
+    // In drawing mode, auto-fit bounds once if route is pre-populated (edit mode)
+    if (isDrawingMode && !hasInitialFitRef.current && route.length > 1) {
+      hasInitialFitRef.current = true;
+      const bounds = new google.maps.LatLngBounds();
+      route.forEach(point => bounds.extend(point));
+      mapInstanceRef.current.fitBounds(bounds, 50);
     }
   }, [route, isMapReady, isDrawingMode]);
 

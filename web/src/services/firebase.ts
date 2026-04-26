@@ -3,7 +3,7 @@
  */
 import { initializeApp } from 'firebase/app';
 import { getDatabase, ref, set, get, onValue } from 'firebase/database';
-import type { WalkEvent, OrganizerLocation } from '../types';
+import type { WalkEvent, OrganizerLocation, Coordinates } from '../types';
 
 // Firebase configuration from environment variables
 const firebaseConfig = {
@@ -78,6 +78,17 @@ export const updateWalkEventStatus = async (
 ): Promise<void> => {
   const eventRef = ref(db, `events/${eventId}/status`);
   await set(eventRef, status);
+};
+
+/**
+ * Update walk event route
+ */
+export const updateWalkEventRoute = async (
+  eventId: string,
+  route: Coordinates[]
+): Promise<void> => {
+  const routeRef = ref(db, `events/${eventId}/route`);
+  await set(routeRef, route);
 };
 
 /**

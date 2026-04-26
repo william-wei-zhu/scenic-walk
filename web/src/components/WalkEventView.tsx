@@ -1,12 +1,13 @@
-import { useState, useEffect, useCallback } from 'react';
-import { WalkMapComponent } from './WalkMapComponent';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { WalkMapComponent, type WalkMapComponentRef } from './WalkMapComponent';
 import { OrganizerPinModal } from './OrganizerPinModal';
 import { LocationBroadcaster } from './LocationBroadcaster';
+import { PlaceSearchBar } from './PlaceSearchBar';
 import { Toast, useToast } from './Toast';
 import { useLiveLocation } from '../hooks';
-import { getWalkEvent, updateWalkEventStatus, clearOrganizerLocation } from '../services/firebase';
+import { getWalkEvent, updateWalkEventStatus, updateWalkEventRoute, clearOrganizerLocation } from '../services/firebase';
 import { getStoredPin } from '../services/organizerStorage';
-import type { WalkEvent } from '../types';
+import type { WalkEvent, Coordinates } from '../types';
 
 interface WalkEventViewProps {
   eventId: string;
@@ -29,6 +30,12 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
   const [pinError, setPinError] = useState<string | null>(null);
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [isEndingEvent, setIsEndingEvent] = useState(false);
+
+  // Route editing state
+  const [isEditingRoute, setIsEditingRoute] = useState(false);
+  const [editingRoute, setEditingRoute] = useState<Coordinates[]>([]);
+  const [isSavingRoute, setIsSavingRoute] = useState(false);
+  const editMapRef = useRef<WalkMapComponentRef>(null);
 
   // Live location subscription
   const { location, lastUpdateAgo, isStale } = useLiveLocation(eventId);
@@ -155,6 +162,73 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
     }
   }, [eventId, event?.name, showToast]);
 
+  // Start editing route
+  const handleStartEditRoute = useCallback(async () => {
+    if (!event) return;
+
+    if (isBroadcasting) {
+      const confirmed = window.confirm(
+        'Editing the route will pause location broadcasting. Continue?'
+      );
+      if (!confirmed) return;
+      setIsBroadcasting(false);
+      await clearOrganizerLocation(event.id);
+    }
+
+    setEditingRoute([...event.route]);
+    setIsEditingRoute(true);
+  }, [event, isBroadcasting]);
+
+  // Cancel editing route
+  const handleCancelEditRoute = useCallback(() => {
+    setIsEditingRoute(false);
+    setEditingRoute([]);
+  }, []);
+
+  // Save edited route
+  const handleSaveRoute = useCallback(async () => {
+    if (!event || editingRoute.length < 2) return;
+
+    const confirmed = window.confirm(
+      'Save the updated route? All participants will see the new route.'
+    );
+    if (!confirmed) return;
+
+    setIsSavingRoute(true);
+    try {
+      await updateWalkEventRoute(event.id, editingRoute);
+      setEvent({ ...event, route: editingRoute });
+      setIsEditingRoute(false);
+      setEditingRoute([]);
+      showToast('Route updated!', 'success');
+    } catch (err) {
+      console.error('Failed to update route:', err);
+      showToast('Failed to update route. Please try again.', 'error');
+    } finally {
+      setIsSavingRoute(false);
+    }
+  }, [event, editingRoute, showToast]);
+
+  // Handle route change during editing
+  const handleEditRouteChange = useCallback((newRoute: Coordinates[]) => {
+    setEditingRoute(newRoute);
+  }, []);
+
+  // Undo last point during editing
+  const handleEditUndo = useCallback(() => {
+    setEditingRoute(prev => prev.slice(0, -1));
+  }, []);
+
+  // Clear all points during editing
+  const handleEditClear = useCallback(() => {
+    setEditingRoute([]);
+  }, []);
+
+  // Handle place selection during route editing
+  const handleEditPlaceSelected = useCallback((location: { lat: number; lng: number }) => {
+    editMapRef.current?.centerOnLocation(location.lat, location.lng, 16);
+  }, []);
+
   if (isLoading) {
     return (
       <div className="h-screen flex items-center justify-center bg-gray-100 dark:bg-gray-950">
@@ -242,6 +316,68 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
       </header>
 
       {/* Main Content */}
+      {isEditingRoute ? (
+        <main className="flex-1 flex flex-col overflow-hidden">
+          {/* Edit Route Header Bar */}
+          <div className="flex-shrink-0 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800 px-4 py-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-medium text-amber-800 dark:text-amber-200">Editing Route</h2>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleCancelEditRoute}
+                  disabled={isSavingRoute}
+                  className="px-4 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveRoute}
+                  disabled={isSavingRoute || editingRoute.length < 2}
+                  className="px-4 py-2 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed"
+                >
+                  {isSavingRoute ? 'Saving...' : 'Save Route'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Map with drawing mode */}
+          <div className="flex-1 flex flex-col">
+            <div className="p-3 border-b dark:border-gray-700 bg-white dark:bg-gray-900">
+              <PlaceSearchBar onPlaceSelected={handleEditPlaceSelected} />
+            </div>
+            <div className="flex-1">
+              <WalkMapComponent
+                ref={editMapRef}
+                route={editingRoute}
+                isDrawingMode={true}
+                onRouteChange={handleEditRouteChange}
+              />
+            </div>
+            <div className="flex-shrink-0 p-3 bg-gray-50 dark:bg-gray-800 border-t dark:border-gray-700 flex justify-between items-center">
+              <span className="text-sm text-gray-600 dark:text-gray-400">
+                {editingRoute.length} points • Click map to add points
+              </span>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleEditUndo}
+                  disabled={editingRoute.length === 0}
+                  className="px-3 py-1 text-sm bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50 text-gray-700 dark:text-gray-300"
+                >
+                  Undo
+                </button>
+                <button
+                  onClick={handleEditClear}
+                  disabled={editingRoute.length === 0}
+                  className="px-3 py-1 text-sm bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded hover:bg-red-200 dark:hover:bg-red-900/50 disabled:opacity-50"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+      ) : (
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden">
         {/* Map - larger height on mobile, flex-1 on desktop */}
         <div className="h-[65vh] md:h-auto md:flex-1">
@@ -346,6 +482,14 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
                       : '🔄 Reactivate Event'
                   }
                 </button>
+
+                {/* Edit Route Button */}
+                <button
+                  onClick={handleStartEditRoute}
+                  className="w-full py-3 mt-3 rounded-lg font-medium transition-colors border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  ✏️ Edit Route
+                </button>
               </div>
 
               {isBroadcasting && event.status === 'active' && (
@@ -378,6 +522,7 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
           </button>
         </div>
       </main>
+      )}
 
       {/* PIN Modal */}
       <OrganizerPinModal
