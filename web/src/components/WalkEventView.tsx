@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { WalkMapComponent, type WalkMapComponentRef } from './WalkMapComponent';
 import { OrganizerPinModal } from './OrganizerPinModal';
 import { LocationBroadcaster } from './LocationBroadcaster';
 import { PlaceSearchBar } from './PlaceSearchBar';
 import { Toast, useToast } from './Toast';
-import { useLiveLocation } from '../hooks';
+import { useLiveLocation, useGeolocation } from '../hooks';
+import { haversineDistance, formatDistance, estimateWalkMinutes } from '../utils/geo';
 import { getWalkEvent, updateWalkEventStatus, updateWalkEventRoute, clearOrganizerLocation } from '../services/firebase';
 import { getStoredPin } from '../services/organizerStorage';
 import type { WalkEvent, Coordinates } from '../types';
@@ -42,6 +43,66 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
 
   // Toast notifications
   const { toast, showToast, hideToast } = useToast();
+
+  // Participant's own location (stays on this device, never sent to Firebase)
+  const viewMapRef = useRef<WalkMapComponentRef>(null);
+  const {
+    position: myPosition,
+    error: myLocationError,
+    isTracking: isShowingMyLocation,
+    startTracking: startMyLocation,
+    stopTracking: stopMyLocation,
+  } = useGeolocation({ maximumAge: 10000 });
+
+  const myLocation = useMemo(() => {
+    if (!isShowingMyLocation || !myPosition) return null;
+    return {
+      lat: myPosition.coords.latitude,
+      lng: myPosition.coords.longitude,
+      accuracy: myPosition.coords.accuracy,
+    };
+  }, [isShowingMyLocation, myPosition]);
+
+  const distanceToGuide = useMemo(() => {
+    if (!myLocation || !location) return null;
+    return haversineDistance(myLocation, location);
+  }, [myLocation, location]);
+
+  // Surface location errors (permission denied, timeout, ...) and reset the toggle
+  useEffect(() => {
+    if (myLocationError) {
+      showToast(myLocationError, 'error');
+      stopMyLocation();
+    }
+  }, [myLocationError, showToast, stopMyLocation]);
+
+  const canShowMyLocation = !isOrganizerVerified && event?.status === 'active';
+
+  // Stop tracking if the viewer becomes the organizer or the event ends
+  useEffect(() => {
+    if (!canShowMyLocation && isShowingMyLocation) {
+      stopMyLocation();
+    }
+  }, [canShowMyLocation, isShowingMyLocation, stopMyLocation]);
+
+  const toggleMyLocation = useCallback(() => {
+    if (isShowingMyLocation) {
+      stopMyLocation();
+    } else {
+      startMyLocation();
+    }
+  }, [isShowingMyLocation, startMyLocation, stopMyLocation]);
+
+  const centerOnMe = useCallback(() => {
+    if (myLocation) viewMapRef.current?.centerOnLocation(myLocation.lat, myLocation.lng, 17);
+  }, [myLocation]);
+
+  const showMeAndGuide = useCallback(() => {
+    const points = [myLocation, location].filter(
+      (p): p is NonNullable<typeof p> => !!p
+    ).map(p => ({ lat: p.lat, lng: p.lng }));
+    viewMapRef.current?.fitToPoints(points);
+  }, [myLocation, location]);
 
   // Fetch event data
   useEffect(() => {
@@ -380,12 +441,52 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
       ) : (
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden">
         {/* Map - larger height on mobile, flex-1 on desktop */}
-        <div className="h-[65vh] md:h-auto md:flex-1">
+        <div className="relative h-[65vh] md:h-auto md:flex-1">
           <WalkMapComponent
+            ref={viewMapRef}
             route={event.route}
             organizerLocation={location}
+            userLocation={canShowMyLocation ? myLocation : null}
             showCenterButton={isOrganizerVerified}
           />
+
+          {/* Participant location controls */}
+          {canShowMyLocation && (
+            <div className="absolute bottom-6 left-3 z-10 flex flex-col gap-2">
+              {myLocation && (
+                <>
+                  <button
+                    onClick={centerOnMe}
+                    className="px-3 py-2 bg-white text-gray-700 text-sm font-medium rounded-lg shadow-lg hover:bg-gray-50 transition-colors flex items-center gap-2 border"
+                  >
+                    <span className="w-3 h-3 rounded-full bg-blue-600 border-2 border-white shadow" /> Center on me
+                  </button>
+                  {location && (
+                    <button
+                      onClick={showMeAndGuide}
+                      className="px-3 py-2 bg-white text-gray-700 text-sm font-medium rounded-lg shadow-lg hover:bg-gray-50 transition-colors flex items-center gap-2 border"
+                    >
+                      <span>🗺️</span> Me + guide
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                onClick={toggleMyLocation}
+                aria-pressed={isShowingMyLocation}
+                className={`px-3 py-2 text-sm font-medium rounded-lg shadow-lg transition-colors flex items-center gap-2 ${
+                  isShowingMyLocation
+                    ? 'bg-blue-600 text-white hover:bg-blue-700'
+                    : 'bg-green-600 text-white hover:bg-green-700'
+                }`}
+              >
+                <span>📍</span>
+                {isShowingMyLocation
+                  ? (myLocation ? 'Hide my location' : 'Locating you…')
+                  : 'Show my location'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Sidebar - scrollable on mobile */}
@@ -435,6 +536,50 @@ export const WalkEventView: React.FC<WalkEventViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Distance to guide (participants only) */}
+          {canShowMyLocation && (
+            <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-900/40 rounded-lg p-4">
+              <h3 className="font-medium text-gray-800 dark:text-gray-200 mb-2">Distance to Guide</h3>
+              {!isShowingMyLocation ? (
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
+                    Turn on your location to see where you are and how far you are from the guide.
+                  </p>
+                  <button
+                    onClick={toggleMyLocation}
+                    className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+                  >
+                    📍 Show my location
+                  </button>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                    Your location stays on your device and is never shared.
+                  </p>
+                </div>
+              ) : !myLocation ? (
+                <p className="text-sm text-gray-600 dark:text-gray-400">Finding your location…</p>
+              ) : distanceToGuide === null ? (
+                <p className="text-sm text-gray-600 dark:text-gray-400">
+                  You're on the map (blue dot). Distance will appear once the guide starts sharing.
+                </p>
+              ) : (
+                <div>
+                  <p className="text-3xl font-bold text-blue-700 dark:text-blue-300">
+                    {formatDistance(distanceToGuide)}
+                    <span className="text-base font-medium text-gray-600 dark:text-gray-400"> away</span>
+                  </p>
+                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                    About {estimateWalkMinutes(distanceToGuide)} min walk · straight-line
+                  </p>
+                  {isStale && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                      ⏱ Based on the guide's last known position
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Organizer Controls */}
           {isOrganizerVerified && (

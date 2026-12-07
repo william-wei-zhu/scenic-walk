@@ -85,8 +85,10 @@ web/
 │   ├── services/
 │   │   ├── firebase.ts             # Firebase config + CRUD operations
 │   │   └── organizerStorage.ts     # localStorage for organizer's events
-│   └── types/
-│       └── index.ts                # TypeScript interfaces
+│   ├── types/
+│   │   └── index.ts                # TypeScript interfaces
+│   └── utils/
+│       └── geo.ts                  # Haversine distance, distance/walk-time formatting
 ├── Dockerfile
 ├── nginx.conf
 └── package.json
@@ -269,6 +271,12 @@ getStoredPin(eventId: string): string | null
 - **Continuous mode**: Auto-updates location every ~10 seconds while broadcasting
 - **Manual mode** (On-Demand): Single location update per button press
 - Uses `navigator.geolocation.watchPosition()` in useGeolocation hook
+
+### Participant "Show my location" (Web)
+- Participants (not verified organizers) on an active event can tap **Show my location** on the map
+- Uses `useGeolocation().startTracking()` (only on a user tap); shows a blue dot + accuracy circle
+- Sidebar "Distance to Guide" card: straight-line distance (imperial for `en-US`, metric otherwise) + ~walk time at 5 km/h
+- The participant's position is **never sent to Firebase**; it only lives in the browser
 
 ### Toast Notifications
 ```tsx

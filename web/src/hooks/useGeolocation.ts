@@ -90,7 +90,8 @@ export const useGeolocation = (options: UseGeolocationOptions = {}) => {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
-    setState(prev => ({ ...prev, isTracking: false }));
+    // Clear the error too, so a repeat of the same error is reported again next time
+    setState(prev => ({ ...prev, isTracking: false, error: null }));
   }, []);
 
   // Cleanup on unmount

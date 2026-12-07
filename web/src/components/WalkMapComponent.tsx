@@ -1,10 +1,18 @@
 /// <reference types="google.maps" />
 import { useEffect, useRef, useState, useCallback, useImperativeHandle, forwardRef } from 'react';
 import type { Coordinates, OrganizerLocation } from '../types';
+import { haversineDistance } from '../utils/geo';
+
+export interface UserLocation {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+}
 
 interface WalkMapComponentProps {
   route: Coordinates[];
   organizerLocation?: OrganizerLocation | null;
+  userLocation?: UserLocation | null;
   isDrawingMode?: boolean;
   showCenterButton?: boolean;
   onRouteChange?: (route: Coordinates[]) => void;
@@ -13,6 +21,7 @@ interface WalkMapComponentProps {
 
 export interface WalkMapComponentRef {
   centerOnLocation: (lat: number, lng: number, zoom?: number) => void;
+  fitToPoints: (points: Coordinates[]) => void;
 }
 
 const DEFAULT_CENTER = { lat: 38.9072, lng: -77.0369 }; // Washington DC
@@ -33,22 +42,6 @@ function calculateRouteLength(route: Coordinates[]): number {
     totalLength += haversineDistance(route[i], route[i + 1]);
   }
   return totalLength;
-}
-
-// Haversine distance between two points in meters
-function haversineDistance(p1: Coordinates, p2: Coordinates): number {
-  const R = 6371000; // Earth's radius in meters
-  const lat1 = (p1.lat * Math.PI) / 180;
-  const lat2 = (p2.lat * Math.PI) / 180;
-  const deltaLat = ((p2.lat - p1.lat) * Math.PI) / 180;
-  const deltaLng = ((p2.lng - p1.lng) * Math.PI) / 180;
-
-  const a =
-    Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2) +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) * Math.sin(deltaLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c;
 }
 
 // Calculate arrow repeat distance as a percentage string for Google Maps
@@ -81,6 +74,7 @@ function calculateArrowOffset(route: Coordinates[]): string {
 export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponentProps>(({
   route,
   organizerLocation,
+  userLocation,
   isDrawingMode = false,
   showCenterButton = false,
   onRouteChange,
@@ -95,6 +89,9 @@ export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponent
   const [isMapReady, setIsMapReady] = useState(false);
   const hasAutoFitRef = useRef(false);
   const hasInitialFitRef = useRef(false);
+  const userMarkerRef = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
+  const userAccuracyCircleRef = useRef<google.maps.Circle | null>(null);
+  const hasUserFitRef = useRef(false);
 
   // Expose centerOnLocation method via ref
   useImperativeHandle(ref, () => ({
@@ -103,6 +100,18 @@ export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponent
         mapInstanceRef.current.setCenter({ lat, lng });
         mapInstanceRef.current.setZoom(zoom);
       }
+    },
+    fitToPoints: (points: Coordinates[]) => {
+      const map = mapInstanceRef.current;
+      if (!map || points.length === 0) return;
+      if (points.length === 1) {
+        map.setCenter(points[0]);
+        map.setZoom(16);
+        return;
+      }
+      const bounds = new google.maps.LatLngBounds();
+      points.forEach(point => bounds.extend(point));
+      map.fitBounds(bounds, 60);
     },
   }), []);
 
@@ -127,6 +136,12 @@ export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponent
   useEffect(() => {
     routeRef.current = route;
   }, [route]);
+
+  // Latest organizer location for one-off fits that shouldn't re-run on every update
+  const organizerLocationRef = useRef<OrganizerLocation | null | undefined>(organizerLocation);
+  useEffect(() => {
+    organizerLocationRef.current = organizerLocation;
+  }, [organizerLocation]);
 
   // Handle map click for drawing
   const handleMapClick = useCallback((e: google.maps.MapMouseEvent) => {
@@ -369,6 +384,106 @@ export const WalkMapComponent = forwardRef<WalkMapComponentRef, WalkMapComponent
       mapInstanceRef.current.fitBounds(bounds, 50);
     }
   }, [organizerLocation, isMapReady, route]);
+
+  // Update the viewer's own location (blue dot + accuracy circle). Never leaves the device.
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !isMapReady) return;
+
+    if (!userLocation) {
+      if (userMarkerRef.current) {
+        userMarkerRef.current.map = null;
+        userMarkerRef.current = null;
+      }
+      if (userAccuracyCircleRef.current) {
+        userAccuracyCircleRef.current.setMap(null);
+        userAccuracyCircleRef.current = null;
+      }
+      hasUserFitRef.current = false;
+      return;
+    }
+
+    const position = { lat: userLocation.lat, lng: userLocation.lng };
+
+    if (userMarkerRef.current) {
+      userMarkerRef.current.position = position;
+    } else {
+      const content = document.createElement('div');
+      content.innerHTML = `
+        <div style="position: relative; width: 22px; height: 22px; transform: translateY(50%);">
+          <div style="
+            position: absolute; inset: -8px;
+            border-radius: 50%;
+            background: rgba(37, 99, 235, 0.25);
+            animation: userHalo 2s ease-out infinite;
+          "></div>
+          <div style="
+            position: absolute; inset: 0;
+            border-radius: 50%;
+            background: #2563eb;
+            border: 3px solid white;
+            box-shadow: 0 1px 6px rgba(0,0,0,0.35);
+          "></div>
+          <style>
+            @keyframes userHalo {
+              0% { transform: scale(0.6); opacity: 0.9; }
+              100% { transform: scale(1.4); opacity: 0; }
+            }
+          </style>
+        </div>
+      `;
+      userMarkerRef.current = new google.maps.marker.AdvancedMarkerElement({
+        position,
+        map,
+        content,
+        title: 'You are here',
+        zIndex: 999,
+      });
+    }
+
+    const accuracy = userLocation.accuracy;
+    if (accuracy && accuracy > 0) {
+      if (userAccuracyCircleRef.current) {
+        userAccuracyCircleRef.current.setCenter(position);
+        userAccuracyCircleRef.current.setRadius(accuracy);
+      } else {
+        userAccuracyCircleRef.current = new google.maps.Circle({
+          map,
+          center: position,
+          radius: accuracy,
+          strokeColor: '#2563eb',
+          strokeOpacity: 0.4,
+          strokeWeight: 1,
+          fillColor: '#2563eb',
+          fillOpacity: 0.12,
+          clickable: false,
+        });
+      }
+    } else if (userAccuracyCircleRef.current) {
+      userAccuracyCircleRef.current.setMap(null);
+      userAccuracyCircleRef.current = null;
+    }
+
+    // Fit once on the first fix so the viewer sees themselves in context
+    if (!hasUserFitRef.current) {
+      hasUserFitRef.current = true;
+      const bounds = new google.maps.LatLngBounds();
+      routeRef.current.forEach(point => bounds.extend(point));
+      if (organizerLocationRef.current) {
+        bounds.extend({ lat: organizerLocationRef.current.lat, lng: organizerLocationRef.current.lng });
+      }
+      bounds.extend(position);
+      map.fitBounds(bounds, 60);
+    }
+  }, [userLocation, isMapReady]);
+
+  // Clean up user marker on unmount
+  useEffect(() => {
+    return () => {
+      if (userMarkerRef.current) userMarkerRef.current.map = null;
+      userAccuracyCircleRef.current?.setMap(null);
+    };
+  }, []);
 
   return (
     <div className="relative w-full h-full" style={{ minHeight: '300px' }}>

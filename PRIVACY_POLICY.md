@@ -11,6 +11,7 @@ Scenic Walk ("we", "our", or "the app") is an open-source application for organi
 ### Location Data
 - **GPS coordinates**: When you actively broadcast your location as an event organizer, your device's GPS coordinates are collected and shared with event participants.
 - **Location accuracy**: We also collect location accuracy data to help participants understand the precision of your location.
+- **Participant location (optional)**: Participants using the web app can choose to show their own location on the map to see how far they are from the organizer. This location is processed only in your browser and is never sent to or stored on our servers.
 
 ### Event Data
 - **Event information**: Event name, route waypoints, creation timestamp, and organizer PIN.
